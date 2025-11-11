@@ -1,0 +1,95 @@
+#define F_CPU 16000000UL
+#define BAUDRATE 9600
+#define MYUBRR (F_CPU/16/BAUDRATE - 1)
+
+#include <avr/io.h>
+#include <avr/interrupt.h>
+#include <util/delay.h>
+
+#define RX_BUFFER_SIZE 64
+
+
+volatile char rx_buffer[RX_BUFFER_SIZE];
+volatile uint8_t rx_head = 0;
+volatile uint8_t rx_tail = 0;
+volatile uint8_t line_ready = 0;
+
+volatile const char *tx_ptr = 0;
+
+void UART0_init(void) {
+	unsigned int ubrr = MYUBRR;
+	UBRR0H = (unsigned char)(ubrr >> 8);
+	UBRR0L = (unsigned char)ubrr;
+
+	UCSR0B = (1 << RXEN0) | (1 << TXEN0) | (1 << RXCIE0);
+	UCSR0C = (1 << UCSZ01) | (1 << UCSZ00); 
+
+	sei(); 
+}
+
+
+void UART0_send_string(const char *str) {
+	if (tx_ptr != 0) return;
+	tx_ptr = str;
+	UCSR0B |= (1 << UDRIE0); 
+}
+
+
+ISR(USART0_UDRE_vect) {
+	if (*tx_ptr) {
+		UDR0 = *tx_ptr++;
+		} else {
+		UCSR0B &= ~(1 << UDRIE0);
+		tx_ptr = 0;
+	}
+}
+
+ISR(USART0_RX_vect) {
+	char data = UDR0;
+	uint8_t next_head = (rx_head + 1) % RX_BUFFER_SIZE;
+
+	if (next_head != rx_tail) {
+		rx_buffer[rx_head] = data;
+		rx_head = next_head;
+	}
+
+
+	if (data == '\n' || data == '\r') {
+		line_ready = 1;
+	}
+}
+
+
+uint8_t UART0_get_line(char *str) {
+	if (!line_ready) return 0;
+
+	uint8_t i = 0;
+	while (rx_tail != rx_head) {
+		char c = rx_buffer[rx_tail];
+		rx_tail = (rx_tail + 1) % RX_BUFFER_SIZE;
+		str[i++] = c;
+		if (c == '\n' || c == '\r') break;
+	}
+	str[i] = '\0';
+	line_ready = 0;
+	return i;       
+}
+
+
+int main(void) {
+	UART0_init();
+
+	char buf[64];
+
+	UART0_send_string("UART Interrupt Mode Ready!\r\n");
+
+	while (1) {
+		if (line_ready) {
+			UART0_get_line(buf);
+			UART0_send_string("You typed: ");
+			UART0_send_string(buf);
+			UART0_send_string("\r\n");
+		}
+
+	}
+}
